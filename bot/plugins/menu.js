@@ -65,7 +65,7 @@ module.exports = {
 ━━━━━━━━━━━━━━━━━━
 ⚡ *${botName}* is always online.
 💬 Just say hi — I chat like a human too.
-📩 Say "tell Junior ..." and I'll pass your message to him.`;
+📩 Say "tell ☠️BEOWULF☠️ ..." and I'll pass your message to him.`;
     // Send the menu picture with the menu as its caption.
     // If the picture cannot be loaded, fall back to text only so .menu never breaks.
     try {
