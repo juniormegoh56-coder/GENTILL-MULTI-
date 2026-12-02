@@ -1,0 +1,75 @@
+// ============================================================
+// GENTILL multi-session — one bot, ANY amount of WhatsApp numbers.
+//
+// One Node process runs three things:
+//   1. The session runner: loads every saved WhatsApp session from
+//      PostgreSQL and runs one Baileys socket per number, each with
+//      the full GENTILL behaviour (menu, commands, AI inbox chat,
+//      private mode, pause/resume, message relay).
+//   2. The Telegram pairing bot: send a WhatsApp number, get a
+//      pairing code, enter it in WhatsApp — that number is saved to
+//      the store and goes live on GENTILL right away.
+//   3. A small web server: health check + a status page showing
+//      which numbers are connected (numbers and states only —
+//      never any credential).
+//
+// Required env vars (set on Render, never in a file):
+//   DATABASE_URL         — PostgreSQL connection string (from the
+//                          Blueprint database below)
+//   TELEGRAM_BOT_TOKEN   — the Telegram bot token from @BotFather
+// Optional:
+//   GEMINI_API_KEY       — Gemini key for the AI inbox chat; without
+//                          it the bot stays silent in the inbox
+//   SESSION_ENCRYPTION_KEY — encrypts stored sessions; without it
+//                          sessions are only base64-encoded
+//   OWNER_NUMBER, BOT_NAME, PREFIX, MODE — as in the live GENTILL
+// ============================================================
+const express = require('express');
+
+// Env checks FIRST, before requiring anything that loads plugins or
+// opens a database pool, so a missing variable fails fast and cleanly.
+if (!process.env.DATABASE_URL) {
+  console.error('ERROR: DATABASE_URL is not set. Set the DATABASE_URL environment variable to your PostgreSQL connection string and restart.');
+  process.exit(1);
+}
+if (!process.env.TELEGRAM_BOT_TOKEN) {
+  console.error('ERROR: TELEGRAM_BOT_TOKEN is not set. Set the TELEGRAM_BOT_TOKEN environment variable to your Telegram bot token (from @BotFather) and restart.');
+  process.exit(1);
+}
+
+const store = require('./lib/sessionStore');
+const runner = require('./lib/runner');
+const { startPairingBot } = require('./lib/pairing');
+
+const PORT = process.env.PORT || 3000;
+
+async function main() {
+  // Web server first, so Render's health check passes while the
+  // sessions connect.
+  const app = express();
+  app.get('/', (_req, res) => {
+    const sessions = runner.status();
+    res.json({ ok: true, bot: 'GENTILL multi-session', connectedNumbers: sessions.length, sessions });
+  });
+  app.get('/ping', (_req, res) => res.json({ status: 'online', bot: 'GENTILL multi-session' }));
+  app.get('/status', (_req, res) => res.json({ sessions: runner.status() }));
+  app.listen(PORT, () => console.log(`Health endpoint listening on port ${PORT}`));
+
+  await store.initStore();
+  await runner.start();
+  startPairingBot(runner);
+
+  console.log('GENTILL multi-session service started.');
+}
+
+main().catch((err) => {
+  console.error('❌ Failed to start GENTILL multi-session:', err && err.message ? err.message : err);
+  process.exit(1);
+});
+
+// Clean shutdown: stop all WhatsApp sockets.
+process.on('SIGTERM', async () => {
+  console.log('SIGTERM received — stopping sessions...');
+  try { await runner.stop(); } catch (_) { /* ignore */ }
+  process.exit(0);
+});

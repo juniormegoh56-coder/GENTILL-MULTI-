@@ -1,0 +1,78 @@
+// .menu — lists every command the bot has (with the menu picture)
+const menuImageBase64 = require('../assets/menuImage.js');
+
+module.exports = {
+  command: ['menu', 'help', 'commands'],
+  description: 'Show the command menu',
+  category: 'General',
+  async run(sock, msg, args, ctx) {
+    const { prefix, botName } = ctx;
+    const text =
+`╔════════════════════════════╗
+║   ☠️  *${botName}*  ☠️        ║
+║   🔥 ALWAYS ONLINE 🔥      ║
+╚════════════════════════════╝
+
+⚔️ *GENERAL* ⚔️
+━━━━━━━━━━━━━━━━━━
+▸ ${prefix}menu — Show this menu
+▸ ${prefix}ping — Check if the bot is alive
+▸ ${prefix}alive — Bot status
+▸ ${prefix}info — About this bot
+▸ ${prefix}owner — Contact the owner
+▸ ${prefix}mode — Show or switch mode (owner only)
+▸ ${prefix}pause — Pause the bot in this chat (owner only)
+▸ ${prefix}resume — Resume the bot in this chat (owner only)
+
+🤖 *AI* 🤖
+━━━━━━━━━━━━━━━━━━
+▸ ${prefix}ai <question> — Ask the AI
+▸ ${prefix}models — List the AI models the bot tries
+
+📥 *DOWNLOAD* 📥
+━━━━━━━━━━━━━━━━━━
+▸ ${prefix}tiktok <url> — Download a TikTok video
+▸ ${prefix}ig <url> — Instagram download (not supported)
+▸ ${prefix}fb <url> — Facebook download (not supported)
+▸ ${prefix}yt <url> — YouTube video info (download not supported)
+▸ ${prefix}audiomack <url> — Audiomack download (not supported)
+▸ ${prefix}applemusic <url> — Apple Music track preview
+▸ ${prefix}mediafire <url> — MediaFire direct link
+▸ ${prefix}gdrive <url> — Google Drive direct link
+▸ ${prefix}autodl on|off — Auto-download pasted media links (on by default)
+📥 Just paste a media link in chat and I'll download it — no command needed
+
+🖼️ *MEDIA* 🖼️
+━━━━━━━━━━━━━━━━━━
+▸ ${prefix}sticker — Reply to a photo to make a sticker
+▸ ${prefix}toimg — Reply to a sticker to get the photo back
+▸ ${prefix}mediainfo — Reply to media to see its details
+
+🔎 *SEARCH* 🔎
+━━━━━━━━━━━━━━━━━━
+▸ ${prefix}search <query> — Search the web
+▸ ${prefix}google <query> — Same as .search
+
+👥 *GROUP* 👥
+━━━━━━━━━━━━━━━━━━
+▸ ${prefix}tagall — Mention everyone in the group
+▸ ${prefix}groupinfo — Info about this group
+▸ ${prefix}welcome on|off — Welcome message when someone joins (admins)
+▸ ${prefix}goodbye on|off — Goodbye message when someone leaves (admins)
+▸ ${prefix}antilink on|off — Delete links from non-admins (admins)
+▸ ${prefix}antistatus on|off — Delete status shares (admins)
+
+━━━━━━━━━━━━━━━━━━
+⚡ *${botName}* is always online.
+💬 Just say hi — I chat like a human too.
+📩 Say "tell Junior ..." and I'll pass your message to him.`;
+    // Send the menu picture with the menu as its caption.
+    // If the picture cannot be loaded, fall back to text only so .menu never breaks.
+    try {
+      const img = Buffer.from(menuImageBase64, 'base64');
+      await sock.sendMessage(msg.key.remoteJid, { image: img, caption: text }, { quoted: msg });
+    } catch (e) {
+      await sock.sendMessage(msg.key.remoteJid, { text }, { quoted: msg });
+    }
+  }
+};
