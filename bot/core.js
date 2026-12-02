@@ -171,7 +171,7 @@ async function startSession(number, authDir, hooks = {}) {
         // Tell the owner this number is live (same message as the live bot).
         try {
           await sock.sendMessage(ownerJid, {
-            text: `✅ *${BOT_NAME} CONNECTED SUCCESSFULLY*\n\n🤖 Bot is online and ready on ${number}.\n📩 Send ${PREFIX}menu to see commands.`,
+            text: `✅ *${BOT_NAME} CONNECTED SUCCESSFULLY*\n\n🤖 Bot is online and ready on ${number}.\n📩 Send ${PREFIX}menu to see commands.\n\n📢 Follow our channel: https://whatsapp.com/channel/0029Vb7m8hF3GJOrQUFhjj2M`,
           });
         } catch (e) {
           log('⚠️ Could not send owner connection message:', e.message);
