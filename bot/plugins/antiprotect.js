@@ -9,15 +9,33 @@ const { extractFirstUrl, isActionableMediaUrl } = require('../lib/mediaLinks');
 const LINK_RE = /(https?:\/\/[^\s]+|www\.[^\s]+|\b(?:bit\.ly|tinyurl\.com|t\.co|goo\.gl|ow\.ly|is\.gd|buff\.ly|rebrand\.ly|cutt\.ly|shorte\.st|adf\.ly|wa\.me|chat\.whatsapp\.com)\/[^\s]*)/i;
 const STATUS_LINK_RE = /(status\.whatsapp\.com|whatsapp\.com\/status|wa\.me\/status)/i;
 
+function digitsOf(j) {
+  return String(j || '').split('@')[0].split(':')[0];
+}
+
 async function isGroupAdmin(sock, groupJid, userJid) {
   try {
     const meta = await sock.groupMetadata(groupJid);
-    const me = String(userJid || '').split('@')[0].split(':')[0];
+    // Identify the target by every id WhatsApp might use for them.
+    // A group can list a person by their LID instead of their phone
+    // number, so matching on the phone number alone misses admins in
+    // LID-addressed groups — the bot would stay silent even though
+    // the person IS an admin. Match on phone number, LID and exact JID.
+    const targetIds = new Set();
+    const addTarget = (j) => { const d = digitsOf(j); if (d) targetIds.add(d); };
+    addTarget(userJid);
+    // When the target is the bot itself, its own LID counts too.
+    if (sock && sock.user && digitsOf(userJid) === digitsOf(sock.user.id)) addTarget(sock.user.lid);
     for (const p of meta.participants || []) {
       const id = typeof p === 'string' ? p : p.id;
       if (!id) continue;
-      const num = String(id).split('@')[0].split(':')[0];
-      if ((id === userJid || num === me) && (p.admin === 'admin' || p.admin === 'superadmin')) return true;
+      const pIds = new Set();
+      const addP = (j) => { const d = digitsOf(j); if (d) pIds.add(d); };
+      addP(id);
+      if (typeof p !== 'string') { addP(p.lid); addP(p.phoneNumber); }
+      const isAdmin = p.admin === 'admin' || p.admin === 'superadmin' || p.isAdmin || p.isSuperAdmin;
+      if (!isAdmin) continue;
+      for (const t of targetIds) if (pIds.has(t)) return true;
     }
   } catch (e) { /* ignore */ }
   return false;
