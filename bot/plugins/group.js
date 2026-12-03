@@ -29,7 +29,7 @@ module.exports = [
       const want = parseOnOff(args[0]);
       if (want === true) {
         groupToggles.setToggle(jid, 'groupai', true);
-        await sock.sendMessage(jid, { text: `🤖 *Group AI ON*\n\nI'll chat in this group like a person — tag me, reply to me, or say my name and I'll answer.` }, { quoted: msg });
+        await sock.sendMessage(jid, { text: `🤖 *Group AI ON*\n\nI'll chat in this group like a person — tag me or say my name and I'll answer.` }, { quoted: msg });
         return;
       }
       if (want === false) {
@@ -39,7 +39,7 @@ module.exports = [
       }
       const cur = groupToggles.isGroupAiOn(jid);
       await sock.sendMessage(jid, {
-        text: `🤖 *Group AI:* ${cur ? 'ON ✅' : 'OFF ❌'}\n\nTag me, reply to me, or say my name (GENTILL / Beowulf) and I'll chat like a person.\n\n• *${ctx.prefix}groupai on* — turn it on\n• *${ctx.prefix}groupai off* — turn it off`
+        text: `🤖 *Group AI:* ${cur ? 'ON ✅' : 'OFF ❌'}\n\nTag me or say my name (GENTILL / Beowulf) and I'll chat like a person.\n\n• *${ctx.prefix}groupai on* — turn it on\n• *${ctx.prefix}groupai off* — turn it off`
       }, { quoted: msg });
     }
   },

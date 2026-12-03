@@ -282,6 +282,13 @@ async function startSession(number, authDir, hooks = {}) {
         if (currentMode === 'private' && !isOwner) return;
         const [cmdName, ...args] = body.slice(PREFIX.length).trim().split(/\s+/);
         const command = (cmdName || '').toLowerCase();
+        // .menu in a group only works when the bot is an admin of that
+        // group (Junior's rule: if the bot is not an admin, it can't
+        // reply to the group menu). In DMs the menu always works.
+        if (isGroup && ['menu', 'help', 'commands'].includes(command)) {
+          const botJid = sock.user && sock.user.id;
+          if (!botJid || !(await antiprotect.isGroupAdmin(sock, remoteJid, botJid))) return;
+        }
         log(`🔍 Command: ${command} from ${sender} (${isGroup ? 'group' : 'inbox'})`);
         const plugin = plugins.find((p) => [].concat(p.command).map((c) => c.toLowerCase()).includes(command));
         if (plugin) {
@@ -347,10 +354,11 @@ async function startSession(number, authDir, hooks = {}) {
       }
 
       // Group chat: the AI joins in like a normal human when someone talks
-      // TO it — tags it, replies to one of its messages, or calls it by
-      // name (GENTILL / Beowulf). It never answers every message: that
-      // would spam the group. Per-group toggle: .groupai on|off (group
-      // admins / owner). A paused chat gets no AI replies at all.
+      // TO it — tags it or calls it by name (GENTILL / Beowulf). Nothing
+      // else triggers it: not a plain "hi", not a reply to its message.
+      // It never answers every message: that would spam the group.
+      // Per-group toggle: .groupai on|off (group admins / owner).
+      // A paused chat gets no AI replies at all.
       // The AI sees who is talking (pushName) so it can answer by name.
       if (isGroup && (config.AUTO_REPLY === 'true' || config.AUTO_REPLY === true)) {
         if (isChatPaused(remoteJid)) return;

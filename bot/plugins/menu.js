@@ -68,7 +68,7 @@ module.exports = {
 ━━━━━━━━━━━━━━━━━━
 ⚡ *${botName}* is always online.
 💬 Just say hi — I chat like a human too.
-👥 In a group, tag me, reply to me or say my name and I'll join the chat.
+👥 In a group, tag me or say my name and I'll join the chat.
 📩 Say "tell ☠️BEOWULF☠️ ..." and I'll pass your message to him.
 📢 Follow our channel: https://whatsapp.com/channel/0029Vb7m8hF3GJOrQUFhjj2M`;
     // Send the menu picture with the menu as its caption.
