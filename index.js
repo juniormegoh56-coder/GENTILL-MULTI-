@@ -5,7 +5,7 @@
 //   1. The session runner: loads every saved WhatsApp session from
 //      PostgreSQL and runs one Baileys socket per number, each with
 //      the full GENTILL behaviour (menu, commands, AI inbox chat,
-//      private mode, pause/resume, message relay).
+//      per-number public/private mode, pause/resume, message relay).
 //   2. The Telegram pairing bot: send a WhatsApp number, get a
 //      pairing code, enter it in WhatsApp — that number is saved to
 //      the store and goes live on GENTILL right away.
@@ -22,6 +22,9 @@
 //                          it the bot stays silent in the inbox
 //   SESSION_ENCRYPTION_KEY — encrypts stored sessions; without it
 //                          sessions are only base64-encoded
+//   PAYSTACK_SECRET_KEY  — Paystack live secret key for the ₦1,000
+//                          one-time connector fee; without it the
+//                          payment gate stays OFF and pairing is free
 //   OWNER_NUMBER, BOT_NAME, PREFIX, MODE — as in the live GENTILL
 // ============================================================
 const express = require('express');
@@ -39,7 +42,8 @@ if (!process.env.TELEGRAM_BOT_TOKEN) {
 
 const store = require('./lib/sessionStore');
 const runner = require('./lib/runner');
-const { startPairingBot } = require('./lib/pairing');
+const payments = require('./lib/payments');
+const { startPairingBot, sendTelegramMessage } = require('./lib/pairing');
 
 const PORT = process.env.PORT || 3000;
 
@@ -53,9 +57,19 @@ async function main() {
   });
   app.get('/ping', (_req, res) => res.json({ status: 'online', bot: 'GENTILL multi-session' }));
   app.get('/status', (_req, res) => res.json({ sessions: runner.status() }));
+  // Paystack webhook: the signature is checked against the RAW body,
+  // so this route gets express.raw() and no JSON parser runs before
+  // it. (No global JSON parser is registered in this service, and
+  // none must be added above this route.) Set the webhook URL in the
+  // Paystack dashboard to:
+  //   https://gentill-multisession.onrender.com/paystack/webhook
+  app.post('/paystack/webhook', express.raw({ type: 'application/json' }), (req, res) => {
+    payments.handlePaystackWebhook(req, res, sendTelegramMessage);
+  });
   app.listen(PORT, () => console.log(`Health endpoint listening on port ${PORT}`));
 
   await store.initStore();
+  await payments.initPayments();
   await runner.start();
   startPairingBot(runner);
 

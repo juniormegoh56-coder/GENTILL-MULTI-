@@ -92,11 +92,15 @@ module.exports = [
   },
   {
     command: ['mode'],
-    description: 'Show or switch bot mode (owner only)',
+    description: 'Show or switch this number between public and private (you, or the owner)',
     category: 'General',
     async run(sock, msg, args, ctx) {
-      if (!ctx.isOwner) {
-        await sock.sendMessage(msg.key.remoteJid, { text: '❌ Only the owner can change the mode.' }, { quoted: msg });
+      // Who may change THIS number's mode: Junior (the owner of the
+      // whole bot) or the person who linked this number. A stranger
+      // may not switch someone else's number — and this only ever
+      // affects the number the message was sent to.
+      if (!ctx.isOwner && !ctx.isSessionOwner) {
+        await sock.sendMessage(msg.key.remoteJid, { text: '❌ Only the person who linked this number can change its mode.' }, { quoted: msg });
         return;
       }
       const want = (args[0] || '').toLowerCase();
@@ -104,13 +108,13 @@ module.exports = [
         ctx.setMode(want);
         await sock.sendMessage(msg.key.remoteJid, {
           text: want === 'private'
-            ? `🔒 *Private mode ON*\n\nOnly you can use ${ctx.botName} now. Other people\'s messages will be ignored.`
-            : `🌍 *Public mode ON*\n\nEveryone can use ${ctx.botName} now.`
+            ? `🔒 *Private mode ON for this number*\n\nOnly you can use ${ctx.botName} on this number now. Other people's messages will be ignored.\n\nSend *${ctx.prefix}mode public* to open it up again.`
+            : `🌍 *Public mode ON for this number*\n\nEveryone can use ${ctx.botName} on this number now.\n\nSend *${ctx.prefix}mode private* to make it yours only again.`
         }, { quoted: msg });
         return;
       }
       await sock.sendMessage(msg.key.remoteJid, {
-        text: `⚙️ *Current mode:* ${ctx.mode}\n\n• *${ctx.prefix}mode private* — only you can use the bot\n• *${ctx.prefix}mode public* — everyone can use the bot`
+        text: `⚙️ *This number is on ${ctx.mode} mode*\n\n• *${ctx.prefix}mode private* — only you can use the bot on this number\n• *${ctx.prefix}mode public* — everyone can use the bot on this number`
       }, { quoted: msg });
     }
   }

@@ -4,7 +4,12 @@
 module.exports = {
   BOT_NAME: process.env.BOT_NAME || 'GENTILL',
   PREFIX: process.env.PREFIX || '.',
-  MODE: process.env.MODE || 'private', // "private": only the owner can use the bot. "public": everyone can.
+  // Junior's rule: the bot is PUBLIC by default, so anyone can use
+  // it on any connected number — that is how his old bot worked.
+  // But the person who linked a number can put their own number on
+  // private with .mode, so only they can use it. Each number keeps
+  // its own mode, saved in the store (see lib/sessionStore.js).
+  MODE: process.env.MODE || 'public', // "public": everyone can use the bot. "private": only the owner can use it.
   OWNER_NUMBER: process.env.OWNER_NUMBER || '2348030559356',
   OWNER_NAME: process.env.OWNER_NAME || '☠️BEOWULF☠️',
   // Junior's WhatsApp LID (his messages in groups arrive with this ID

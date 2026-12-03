@@ -20,7 +20,7 @@ module.exports = {
 ▸ ${prefix}alive — Bot status
 ▸ ${prefix}info — About this bot
 ▸ ${prefix}owner — Contact the owner
-▸ ${prefix}mode — Show or switch mode (owner only)
+▸ ${prefix}mode — Switch this number public/private (you, or the owner)
 ▸ ${prefix}pause — Pause the bot in this chat (owner only)
 ▸ ${prefix}resume — Resume the bot in this chat (owner only)
 ▸ ${prefix}activate <number> — Mark a number as paid so it can connect (owner only)

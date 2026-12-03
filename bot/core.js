@@ -30,6 +30,7 @@ const fs = require('fs');
 const path = require('path');
 const P = require('pino');
 const config = require('./setting');
+const { getNumberMode, setNumberMode } = require('../lib/sessionStore');
 const { handleViewOnce } = require('./lib/viewOnceHandler');
 const { aiChatReply } = require('./lib/aiChat');
 const { shouldReplyInGroup } = require('./lib/groupAi');
@@ -122,6 +123,28 @@ function isOwnerJid(jid) {
   return num === OWNER_NUMBER || num === OWNER_LID;
 }
 
+// Is this message from the person who linked THIS number? Their
+// number matches the session's number, or the message was sent by
+// the session itself (fromMe — e.g. they message their own bot).
+// Junior's rule: that person can switch their own number between
+// public and private, and can use commands on it even in private
+// mode. A stranger's LID never matches: only the number itself
+// counts, plus fromMe, which WhatsApp sets for the account's own
+// messages.
+function isSessionOwnerFor(sessionNumber, senderJid, fromMe) {
+  if (fromMe) return true;
+  if (!senderJid) return false;
+  const num = String(senderJid).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+  return num === String(sessionNumber || '').replace(/[^0-9]/g, '');
+}
+
+// Who may run a command on a number: in public mode everyone; in
+// private mode only Junior (the bot's owner) and the person who
+// linked that number. Everyone else is ignored, as before.
+function isCommandAllowed(mode, isOwner, isSessionOwner) {
+  return String(mode || '').toLowerCase() !== 'private' || !!isOwner || !!isSessionOwner;
+}
+
 // ---------------- One session ----------------
 // `number` is the WhatsApp number this session is linked to (digits only).
 // `authDir` holds that number's Baileys auth files (restored from the
@@ -130,9 +153,20 @@ async function startSession(number, authDir, hooks = {}) {
   const log = (...args) => console.log(`[${number}]`, ...args);
 
   // Per-session state.
-  let currentMode = (config.MODE || 'private').toLowerCase();
+  let currentMode = (config.MODE || 'public').toLowerCase();
   const pausedChats = new Set();
   const sentMsgIds = new Set();
+
+  // Each number keeps its own mode, saved in the store. Load it now;
+  // if this number has none saved (or the store cannot be read),
+  // stay on the default above.
+  try {
+    const savedMode = await getNumberMode(number);
+    if (savedMode) currentMode = savedMode;
+  } catch (e) {
+    log('⚠️ Could not load saved mode, using default:', e.message);
+  }
+
   let sock = null;
   let onlineTimer = null;
   let reconnectTimer = null;
@@ -143,6 +177,17 @@ async function startSession(number, authDir, hooks = {}) {
   function setMode(mode) {
     currentMode = mode;
     log(`⚙️ Mode set to: ${currentMode}`);
+    // Save this number's mode so it survives a restart. Fire-and-
+    // forget: the mode already works in memory, and if the store
+    // cannot be reached the failure is logged, not thrown.
+    try {
+      const p = setNumberMode(number, mode);
+      if (p && typeof p.catch === 'function') {
+        p.catch((e) => log('⚠️ Could not save mode:', e.message));
+      }
+    } catch (e) {
+      log('⚠️ Could not save mode:', e.message);
+    }
   }
   function isChatPaused(jid) { return pausedChats.has(jid); }
   function setChatPaused(jid, paused) {
@@ -257,6 +302,11 @@ async function startSession(number, authDir, hooks = {}) {
       // Owner check (commands are owner-only in private mode).
       const isOwner = isOwnerJid(sender) || !!msg.key.fromMe;
 
+      // Session-owner check: the person who linked THIS number can
+      // use commands on it even in private mode, and can switch its
+      // mode with .mode. Junior (isOwner) can do that on every number.
+      const isSessionOwner = isSessionOwnerFor(number, sender, !!msg.key.fromMe);
+
       // Junior's rule: the bot must be an admin of a group before it
       // can work there at all — no AI replies, no menu, no commands,
       // no auto-download, no view-once replies, no anti-link work.
@@ -320,7 +370,7 @@ async function startSession(number, authDir, hooks = {}) {
         const wordPlugin = plugins.find((p) => [].concat(p.command).map((c) => c.toLowerCase()).includes(plainWord));
         if (wordPlugin) {
           try {
-            await wordPlugin.run(sock, msg, [], { prefix: PREFIX, botName: BOT_NAME, isGroup, sender, ownerJid, ownerName: OWNER_NAME, ownerNumber: OWNER_NUMBER, isOwner, mode: currentMode, setMode, isChatPaused, setChatPaused });
+            await wordPlugin.run(sock, msg, [], { prefix: PREFIX, botName: BOT_NAME, isGroup, sender, ownerJid, ownerName: OWNER_NAME, ownerNumber: OWNER_NUMBER, isOwner, isSessionOwner, mode: currentMode, setMode, isChatPaused, setChatPaused });
           } catch (e) {
             log(`❌ Plain-word ${plainWord} failed:`, e.message);
           }
@@ -328,12 +378,14 @@ async function startSession(number, authDir, hooks = {}) {
         }
       }
 
-      // Commands: in private mode only the owner can use them.
+      // Commands: in public mode everyone can use them. In private
+      // mode only Junior and the person who linked this number can
+      // — everyone else is ignored, as before.
       // (Group admin is already enforced by the central gate above:
       // in a group where the bot is not an admin, no message here
       // is ever processed, so .menu needs no separate check.)
       if (body.startsWith(PREFIX)) {
-        if (currentMode === 'private' && !isOwner) return;
+        if (!isCommandAllowed(currentMode, isOwner, isSessionOwner)) return;
         const [cmdName, ...args] = body.slice(PREFIX.length).trim().split(/\s+/);
         const command = (cmdName || '').toLowerCase();
         log(`🔍 Command: ${command} from ${sender} (${isGroup ? 'group' : 'inbox'})`);
@@ -343,7 +395,7 @@ async function startSession(number, authDir, hooks = {}) {
             try { await sock.sendPresenceUpdate('composing', remoteJid); } catch (e) { /* ignore */ }
           }
           try {
-            await plugin.run(sock, msg, args, { prefix: PREFIX, botName: BOT_NAME, isGroup, sender, ownerJid, ownerName: OWNER_NAME, ownerNumber: OWNER_NUMBER, isOwner, mode: currentMode, setMode, isChatPaused, setChatPaused });
+            await plugin.run(sock, msg, args, { prefix: PREFIX, botName: BOT_NAME, isGroup, sender, ownerJid, ownerName: OWNER_NAME, ownerNumber: OWNER_NUMBER, isOwner, isSessionOwner, mode: currentMode, setMode, isChatPaused, setChatPaused });
           } catch (e) {
             log(`❌ Command ${command} failed:`, e.message);
             try { await sock.sendMessage(remoteJid, { text: '❌ Something went wrong running that command.' }, { quoted: msg }); } catch (_) { /* ignore */ }
@@ -354,8 +406,9 @@ async function startSession(number, authDir, hooks = {}) {
       }
 
       // Human-like chat in the inbox: AI only.
-      // Commands stay owner-only in private mode, but chatting works for
-      // anyone who messages the inbox. The pattern fallback was removed
+      // Commands stay limited in private mode (Junior and the
+      // number's owner only), but chatting works for anyone who
+      // messages the inbox. The pattern fallback was removed
       // on Junior's request: the bot answers with Gemini AI only. If
       // the AI fails, it stays silent (the failure is logged) instead
       // of sending a generic line. A paused chat gets no AI replies at
@@ -487,4 +540,4 @@ async function startSession(number, authDir, hooks = {}) {
   };
 }
 
-module.exports = { startSession, plugins, config, isOwnerJid, isInboxAiOn, isAutodlAllowed, isBotGroupAdmin };
+module.exports = { startSession, plugins, config, isOwnerJid, isInboxAiOn, isAutodlAllowed, isBotGroupAdmin, isSessionOwnerFor, isCommandAllowed };
