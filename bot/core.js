@@ -44,17 +44,19 @@ const OWNER_NAME = config.OWNER_NAME || '☠️BEOWULF☠️';
 const OWNER_LID = (config.OWNER_LID || '240561856467188').replace(/[^0-9]/g, '');
 const ownerJid = OWNER_NUMBER + '@s.whatsapp.net';
 
-// Numbers whose inbox (DM) AI chat is OFF: they only chat in groups.
-// Junior's rule: 2348082538687 (the AI bot number) must not reply to
-// messages in the inbox, only in groups.
-const INBOX_AI_OFF = new Set(
-  String(config.INBOX_AI_OFF || '')
+// Only these numbers may reply to inbox (DM) messages. Junior's rule:
+// 2348082538687 is the AI bot number — even if the bot is connected to
+// multiple numbers, ONLY this number has the right to reply to inbox
+// messages. Every other number stays silent in DMs (owner commands
+// still work everywhere — that is how Junior controls the bot).
+const INBOX_AI_ONLY = new Set(
+  String(config.INBOX_AI_ONLY || '')
     .split(',')
     .map((s) => s.replace(/[^0-9]/g, ''))
     .filter(Boolean)
 );
-function isInboxAiOff(num) {
-  return INBOX_AI_OFF.has(String(num || '').replace(/[^0-9]/g, ''));
+function isInboxAiOn(num) {
+  return INBOX_AI_ONLY.has(String(num || '').replace(/[^0-9]/g, ''));
 }
 
 // ---------------- Plugin loader (once, shared by all sessions) ----------------
@@ -240,8 +242,10 @@ async function startSession(number, authDir, hooks = {}) {
 
       // View Once messages: detect and ask the sender to resend normally.
       // The bot never opens or saves view-once media. A paused chat gets
-      // no reply at all — paused means the bot goes quiet.
-      if (!isChatPaused(remoteJid)) {
+      // no reply at all — paused means the bot goes quiet. And only the
+      // numbers in INBOX_AI_ONLY may reply in a DM; other numbers stay
+      // silent there (in groups the reply is a group message, so it stays).
+      if (!isChatPaused(remoteJid) && (isGroup || isInboxAiOn(number))) {
         try { await handleViewOnce(sock, msg); } catch (e) { /* ignore */ }
       }
 
@@ -262,10 +266,12 @@ async function startSession(number, authDir, hooks = {}) {
 
       // Auto-download: paste a media link and the bot downloads it.
       // Only for plain messages (never commands, never the bot's own
-      // messages, never in a paused chat). Runs after the anti-link check, so a supported media
-      // link in a group with anti-link ON is downloaded, not deleted.
+      // messages, never in a paused chat). In a DM only the numbers in
+      // INBOX_AI_ONLY may reply — other numbers download nothing there.
+      // Runs after the anti-link check, so a supported media link in a
+      // group with anti-link ON is downloaded, not deleted.
       // If the link was handled, stop processing the message.
-      if (!body.startsWith(PREFIX) && !msg.key.fromMe && !isChatPaused(remoteJid)) {
+      if (!body.startsWith(PREFIX) && !msg.key.fromMe && !isChatPaused(remoteJid) && (isGroup || isInboxAiOn(number))) {
         try {
           const url = downloadPlugins.extractFirstUrl(body);
           if (url && await downloadPlugins.handleAutoDownload(sock, msg, url, { isGroup, sender, isOwner, prefix: PREFIX })) return;
@@ -326,12 +332,13 @@ async function startSession(number, authDir, hooks = {}) {
       // the AI fails, it stays silent (the failure is logged) instead
       // of sending a generic line. A paused chat gets no AI replies at
       // all — the owner paused it with .pause to talk himself.
-      // EXCEPTION (Junior's rule): numbers in INBOX_AI_OFF never AI-chat
-      // in the inbox — 2348082538687 only chats in groups. The relay
-      // below still works for them: forwarding a message to the owner
-      // is not AI chatting, so people can still reach him through the bot.
+      // ONLY the numbers in INBOX_AI_ONLY may reply here (Junior's rule:
+      // 2348082538687 is the AI number — even with several numbers
+      // connected, only it has the right to reply to inbox messages).
+      // Other numbers stay silent in DMs: no AI chat, no relay.
       if (!isGroup && remoteJid !== 'status@broadcast' && (config.AUTO_REPLY === 'true' || config.AUTO_REPLY === true)) {
         if (isChatPaused(remoteJid)) return;
+        if (!isInboxAiOn(number)) return;
 
         // Relay: "tell ☠️BEOWULF☠️ ..." -> forward it to the owner.
         // Anyone chatting with the bot can ask it to pass a message to
@@ -358,9 +365,8 @@ async function startSession(number, authDir, hooks = {}) {
           }
         }
 
-        // No AI chat in this number's inbox — it only chats in groups.
-        if (isInboxAiOff(number)) return;
-
+        // Only numbers in INBOX_AI_ONLY reach this line — the gate
+        // above already returned for every other number.
         const reply = await aiChatReply(body, remoteJid);
         if (reply) {
           try {
@@ -449,4 +455,4 @@ async function startSession(number, authDir, hooks = {}) {
   };
 }
 
-module.exports = { startSession, plugins, config, isOwnerJid, isInboxAiOff };
+module.exports = { startSession, plugins, config, isOwnerJid, isInboxAiOn };
