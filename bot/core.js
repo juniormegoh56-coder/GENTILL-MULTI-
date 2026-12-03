@@ -32,6 +32,7 @@ const P = require('pino');
 const config = require('./setting');
 const { handleViewOnce } = require('./lib/viewOnceHandler');
 const { aiChatReply } = require('./lib/aiChat');
+const { shouldReplyInGroup } = require('./lib/groupAi');
 const groupToggles = require('./lib/groupToggles');
 const antiprotect = require('./plugins/antiprotect');
 const downloadPlugins = require('./plugins/download');
@@ -319,9 +320,28 @@ async function startSession(number, authDir, hooks = {}) {
         return;
       }
 
-      // Simple auto-reply to greetings in groups (owner-only in private mode).
+      // Group chat: the AI joins in like a normal human when someone talks
+      // TO it — tags it, replies to one of its messages, or calls it by
+      // name (GENTILL / Beowulf). It never answers every message: that
+      // would spam the group. Per-group toggle: .groupai on|off (group
+      // admins / owner). A paused chat gets no AI replies at all.
+      // The AI sees who is talking (pushName) so it can answer by name.
       if (isGroup && (config.AUTO_REPLY === 'true' || config.AUTO_REPLY === true)) {
         if (isChatPaused(remoteJid)) return;
+        if (groupToggles.isGroupAiOn(remoteJid) && shouldReplyInGroup(msg, number, body)) {
+          const who = msg.pushName || String(sender).split('@')[0].replace(/[^0-9]/g, '') || 'someone';
+          const reply = await aiChatReply(`${who}: ${body}`, remoteJid);
+          if (reply) {
+            try {
+              await sock.sendPresenceUpdate('composing', remoteJid);
+              await new Promise((r) => setTimeout(r, 800 + Math.random() * 1200));
+              await sock.sendMessage(remoteJid, { text: reply }, { quoted: msg });
+              await sock.sendPresenceUpdate('paused', remoteJid);
+            } catch (e) { /* ignore */ }
+          }
+          return;
+        }
+        // Simple auto-reply to greetings in groups (owner-only in private mode).
         if (currentMode === 'private' && !isOwner) return;
         const low = body.toLowerCase();
         if (['hi', 'hello', 'hey', 'hii', 'hello bot'].includes(low)) {
