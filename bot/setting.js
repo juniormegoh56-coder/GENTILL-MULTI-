@@ -10,6 +10,9 @@ module.exports = {
   // Junior's WhatsApp LID (his messages in groups arrive with this ID
   // instead of his phone number, e.g. 240561856467188@lid). The bot
   // recognises it as the owner too, so owner commands work in groups.
+  // Numbers whose inbox (DM) AI chat is OFF — they only chat in groups.
+  // Junior: the AI bot 2348082538687 must not reply in the inbox, only in groups.
+  INBOX_AI_OFF: process.env.INBOX_AI_OFF || '2348082538687',
   OWNER_LID: process.env.OWNER_LID || '240561856467188',
   ALWAYS_ONLINE: process.env.ALWAYS_ONLINE || 'true',
   READ_MESSAGE: process.env.READ_MESSAGE || 'true',

@@ -44,6 +44,19 @@ const OWNER_NAME = config.OWNER_NAME || '☠️BEOWULF☠️';
 const OWNER_LID = (config.OWNER_LID || '240561856467188').replace(/[^0-9]/g, '');
 const ownerJid = OWNER_NUMBER + '@s.whatsapp.net';
 
+// Numbers whose inbox (DM) AI chat is OFF: they only chat in groups.
+// Junior's rule: 2348082538687 (the AI bot number) must not reply to
+// messages in the inbox, only in groups.
+const INBOX_AI_OFF = new Set(
+  String(config.INBOX_AI_OFF || '')
+    .split(',')
+    .map((s) => s.replace(/[^0-9]/g, ''))
+    .filter(Boolean)
+);
+function isInboxAiOff(num) {
+  return INBOX_AI_OFF.has(String(num || '').replace(/[^0-9]/g, ''));
+}
+
 // ---------------- Plugin loader (once, shared by all sessions) ----------------
 const plugins = [];
 const PLUGIN_DIR = path.join(__dirname, 'plugins');
@@ -313,6 +326,10 @@ async function startSession(number, authDir, hooks = {}) {
       // the AI fails, it stays silent (the failure is logged) instead
       // of sending a generic line. A paused chat gets no AI replies at
       // all — the owner paused it with .pause to talk himself.
+      // EXCEPTION (Junior's rule): numbers in INBOX_AI_OFF never AI-chat
+      // in the inbox — 2348082538687 only chats in groups. The relay
+      // below still works for them: forwarding a message to the owner
+      // is not AI chatting, so people can still reach him through the bot.
       if (!isGroup && remoteJid !== 'status@broadcast' && (config.AUTO_REPLY === 'true' || config.AUTO_REPLY === true)) {
         if (isChatPaused(remoteJid)) return;
 
@@ -340,6 +357,9 @@ async function startSession(number, authDir, hooks = {}) {
             return;
           }
         }
+
+        // No AI chat in this number's inbox — it only chats in groups.
+        if (isInboxAiOff(number)) return;
 
         const reply = await aiChatReply(body, remoteJid);
         if (reply) {
@@ -429,4 +449,4 @@ async function startSession(number, authDir, hooks = {}) {
   };
 }
 
-module.exports = { startSession, plugins, config, isOwnerJid };
+module.exports = { startSession, plugins, config, isOwnerJid, isInboxAiOff };
