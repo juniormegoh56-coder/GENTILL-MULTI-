@@ -13,6 +13,32 @@ function digitsOf(j) {
   return String(j || '').split('@')[0].split(':')[0];
 }
 
+// The actual content of a message, unwrapping ephemeral / view-once
+// wrappers Baileys sometimes leaves in place.
+function innerMessage(msg) {
+  let m = (msg && msg.message) || {};
+  for (let i = 0; i < 3; i++) {
+    if (m.ephemeralMessage && m.ephemeralMessage.message) m = m.ephemeralMessage.message;
+    else if (m.viewOnceMessage && m.viewOnceMessage.message) m = m.viewOnceMessage.message;
+    else break;
+  }
+  return m;
+}
+
+// A status shared into a group usually arrives as a forwarded photo or
+// video — no status link in the text, just the media with a "forwarded"
+// mark. WhatsApp does not say "this came from a status", only that it
+// was forwarded, so when anti-status is on, any forwarded photo/video
+// is treated as a status share. That also catches ordinary forwarded
+// photos/videos — there is no way to tell them apart.
+function isForwardedStatusMedia(msg) {
+  const m = innerMessage(msg);
+  const media = m.imageMessage || m.videoMessage;
+  if (!media) return false;
+  const ci = media.contextInfo || {};
+  return ci.isForwarded === true || (typeof ci.forwardingScore === 'number' && ci.forwardingScore > 0);
+}
+
 async function isGroupAdmin(sock, groupJid, userJid) {
   try {
     const meta = await sock.groupMetadata(groupJid);
@@ -51,13 +77,16 @@ async function checkAntiprotect(sock, msg, ctx) {
   const antistatus = groupToggles.isAntistatusOn(jid);
   if (!antilink && !antistatus) return false;
   const body = String(ctx.body || '').trim();
-  if (!body) return false;
-  if (ctx.prefix && body.startsWith(ctx.prefix)) return false; // bot commands are not deleted
+  // A forwarded status photo/video usually has no caption, so an empty
+  // body must not stop the check — the media itself is the evidence.
+  const forwardedMedia = antistatus && isForwardedStatusMedia(msg);
+  if (!body && !forwardedMedia) return false;
+  if (ctx.prefix && body && body.startsWith(ctx.prefix)) return false; // bot commands are not deleted
   if (ctx.isOwner || msg.key.fromMe) return false;
   const sender = msg.key.participant || msg.key.remoteJid;
 
   let reason = '';
-  if (antilink && LINK_RE.test(body)) {
+  if (antilink && body && LINK_RE.test(body)) {
     // Auto-download exemption: a media link the bot can actually
     // download (TikTok, YouTube, Apple Music, MediaFire, Google Drive)
     // is never deleted — the auto-downloader handles it instead.
@@ -67,10 +96,12 @@ async function checkAntiprotect(sock, msg, ctx) {
     if (!(url && isActionableMediaUrl(url) && groupToggles.isAutodlOn(jid))) {
       reason = 'links are not allowed in this group';
     }
-  } else if (antistatus && (sender === 'status@broadcast' || STATUS_LINK_RE.test(body))) {
-    // Conservative status detection: only a clear status link, or a
-    // message actually sent from the status channel. Normal chat,
-    // forwards and ordinary links are never deleted by this rule.
+  } else if (antistatus && (sender === 'status@broadcast' || (body && STATUS_LINK_RE.test(body)) || forwardedMedia)) {
+    // Conservative status detection used to mean only a clear status
+    // link, or a message actually sent from the status channel. Junior's
+    // rule now: anybody sharing a status into the group gets it deleted.
+    // A shared status is usually a forwarded photo/video, so forwarded
+    // media counts as a status share (see isForwardedStatusMedia).
     reason = 'status shares are not allowed in this group';
   }
   if (!reason) return false;
@@ -146,7 +177,7 @@ const plugins = [
   }),
   togglePlugin({
     command: ['antistatus'], key: 'antistatus', label: 'Anti-status',
-    whenOn: 'I will delete status shares (status links) from anyone who is not an admin or the owner.',
+    whenOn: 'I will delete status shares — status links and forwarded status photos/videos — from anyone who is not an admin or the owner.',
     whenOff: 'Status shares are allowed in this group again.'
   })
 ];
