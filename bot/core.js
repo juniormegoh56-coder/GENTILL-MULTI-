@@ -66,6 +66,16 @@ function isAutodlAllowed(remoteJid, isGroup, num) {
   return !!isGroup || isInboxAiOn(num) || String(remoteJid || '') === ownerJid;
 }
 
+// Is this session's bot an admin of this group? Junior's rule: the bot
+// must be an admin before it can work in a group at all. Returns false
+// when the bot's own JID is unknown or the metadata cannot be read,
+// so a group the bot cannot verify stays silent.
+async function isBotGroupAdmin(sock, groupJid) {
+  const botJid = sock && sock.user && sock.user.id;
+  if (!botJid) return false;
+  return antiprotect.isGroupAdmin(sock, groupJid, botJid);
+}
+
 // ---------------- Plugin loader (once, shared by all sessions) ----------------
 const plugins = [];
 const PLUGIN_DIR = path.join(__dirname, 'plugins');
@@ -247,6 +257,13 @@ async function startSession(number, authDir, hooks = {}) {
       // Owner check (commands are owner-only in private mode).
       const isOwner = isOwnerJid(sender) || !!msg.key.fromMe;
 
+      // Junior's rule: the bot must be an admin of a group before it
+      // can work there at all — no AI replies, no menu, no commands,
+      // no auto-download, no view-once replies, no anti-link work.
+      // If it is not an admin of this group, the message is ignored
+      // completely. DMs are unaffected — the bot always works in inbox.
+      if (isGroup && !(await isBotGroupAdmin(sock, remoteJid))) return;
+
       // View Once messages: detect and ask the sender to resend normally.
       // The bot never opens or saves view-once media. A paused chat gets
       // no reply at all — paused means the bot goes quiet. And only the
@@ -312,17 +329,13 @@ async function startSession(number, authDir, hooks = {}) {
       }
 
       // Commands: in private mode only the owner can use them.
+      // (Group admin is already enforced by the central gate above:
+      // in a group where the bot is not an admin, no message here
+      // is ever processed, so .menu needs no separate check.)
       if (body.startsWith(PREFIX)) {
         if (currentMode === 'private' && !isOwner) return;
         const [cmdName, ...args] = body.slice(PREFIX.length).trim().split(/\s+/);
         const command = (cmdName || '').toLowerCase();
-        // .menu in a group only works when the bot is an admin of that
-        // group (Junior's rule: if the bot is not an admin, it can't
-        // reply to the group menu). In DMs the menu always works.
-        if (isGroup && ['menu', 'help', 'commands'].includes(command)) {
-          const botJid = sock.user && sock.user.id;
-          if (!botJid || !(await antiprotect.isGroupAdmin(sock, remoteJid, botJid))) return;
-        }
         log(`🔍 Command: ${command} from ${sender} (${isGroup ? 'group' : 'inbox'})`);
         const plugin = plugins.find((p) => [].concat(p.command).map((c) => c.toLowerCase()).includes(command));
         if (plugin) {
@@ -401,6 +414,8 @@ async function startSession(number, authDir, hooks = {}) {
       // Per-group toggle: .groupai on|off (group admins / owner).
       // A paused chat gets no AI replies at all.
       // The AI sees who is talking (pushName) so it can answer by name.
+      // (Groups where the bot is not an admin never reach this block —
+      // the central gate at the top of the handler returns first.)
       if (isGroup && (config.AUTO_REPLY === 'true' || config.AUTO_REPLY === true)) {
         if (isChatPaused(remoteJid)) return;
         if (groupToggles.isGroupAiOn(remoteJid) && shouldReplyInGroup(msg, number, body)) {
@@ -423,10 +438,12 @@ async function startSession(number, authDir, hooks = {}) {
       }
     });
 
-    // Welcome / Goodbye in groups.
+    // Welcome / Goodbye in groups. Only in groups where the bot is an
+    // admin (Junior's rule) — otherwise it stays silent there.
     sock.ev.on('group-participants.update', async (update) => {
       try {
         const groupJid = update.id;
+        if (!(await isBotGroupAdmin(sock, groupJid))) return;
         const metadata = await sock.groupMetadata(groupJid).catch(() => null);
         const groupName = metadata?.subject || 'this group';
         const count = metadata?.participants?.length || '';
@@ -470,4 +487,4 @@ async function startSession(number, authDir, hooks = {}) {
   };
 }
 
-module.exports = { startSession, plugins, config, isOwnerJid, isInboxAiOn, isAutodlAllowed };
+module.exports = { startSession, plugins, config, isOwnerJid, isInboxAiOn, isAutodlAllowed, isBotGroupAdmin };
