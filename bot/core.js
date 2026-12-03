@@ -341,16 +341,10 @@ async function startSession(number, authDir, hooks = {}) {
           }
           return;
         }
-        // Simple auto-reply to greetings in groups (owner-only in private mode).
-        if (currentMode === 'private' && !isOwner) return;
-        const low = body.toLowerCase();
-        if (['hi', 'hello', 'hey', 'hii', 'hello bot'].includes(low)) {
-          try {
-            await sock.sendMessage(remoteJid, {
-              text: `👋 Hello! I am *${BOT_NAME}*.\nSend *${PREFIX}menu* to see what I can do.`,
-            }, { quoted: msg });
-          } catch (e) { /* ignore */ }
-        }
+        // Junior's rule: in a group the bot only answers when someone
+        // calls its name (tag / reply / name) — a plain "hi" gets no
+        // reply, and his own messages only ever run commands (.menu).
+        // So there is deliberately no greeting auto-reply here.
       }
     });
 
