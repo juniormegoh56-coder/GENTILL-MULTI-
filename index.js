@@ -42,7 +42,16 @@ if (!process.env.TELEGRAM_BOT_TOKEN) {
 
 const store = require('./lib/sessionStore');
 const runner = require('./lib/runner');
-const payments = require('./lib/payments');
+// The Paystack module is local-only (the paywall is paused) and is NOT
+// pushed to the repo — so this require is optional, the same fail-open
+// pattern as lib/pairing.js. If it is absent, pairing stays free and
+// the webhook route is simply not registered; the bot still starts.
+let payments = null;
+try {
+  payments = require('./lib/payments');
+} catch (e) {
+  console.log('[pay] payments module not present — payment gate off, pairing stays free for now');
+}
 const { startPairingBot, sendTelegramMessage } = require('./lib/pairing');
 
 const PORT = process.env.PORT || 3000;
@@ -57,19 +66,21 @@ async function main() {
   });
   app.get('/ping', (_req, res) => res.json({ status: 'online', bot: 'GENTILL multi-session' }));
   app.get('/status', (_req, res) => res.json({ sessions: runner.status() }));
-  // Paystack webhook: the signature is checked against the RAW body,
-  // so this route gets express.raw() and no JSON parser runs before
-  // it. (No global JSON parser is registered in this service, and
-  // none must be added above this route.) Set the webhook URL in the
-  // Paystack dashboard to:
+  // Paystack webhook — only when the payments module is present.
+  // The signature is checked against the RAW body, so this route
+  // gets express.raw() and no JSON parser runs before it. (No global
+  // JSON parser is registered in this service, and none must be added
+  // above this route.) Set the webhook URL in the Paystack dashboard to:
   //   https://gentill-multisession.onrender.com/paystack/webhook
-  app.post('/paystack/webhook', express.raw({ type: 'application/json' }), (req, res) => {
-    payments.handlePaystackWebhook(req, res, sendTelegramMessage);
-  });
+  if (payments) {
+    app.post('/paystack/webhook', express.raw({ type: 'application/json' }), (req, res) => {
+      payments.handlePaystackWebhook(req, res, sendTelegramMessage);
+    });
+  }
   app.listen(PORT, () => console.log(`Health endpoint listening on port ${PORT}`));
 
   await store.initStore();
-  await payments.initPayments();
+  if (payments) await payments.initPayments();
   await runner.start();
   startPairingBot(runner);
 
