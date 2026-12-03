@@ -41,6 +41,7 @@ const PREFIX = config.PREFIX || '.';
 const BOT_NAME = config.BOT_NAME || 'GENTILL';
 const OWNER_NUMBER = (config.OWNER_NUMBER || '2348030559356').replace(/[^0-9]/g, '');
 const OWNER_NAME = config.OWNER_NAME || '☠️BEOWULF☠️';
+const OWNER_LID = (config.OWNER_LID || '240561856467188').replace(/[^0-9]/g, '');
 const ownerJid = OWNER_NUMBER + '@s.whatsapp.net';
 
 // ---------------- Plugin loader (once, shared by all sessions) ----------------
@@ -82,7 +83,11 @@ function participantId(p) {
 
 function isOwnerJid(jid) {
   if (!jid) return false;
-  return jid === ownerJid || jid.startsWith(OWNER_NUMBER + '@') || jid.startsWith(OWNER_NUMBER + ':');
+  // Compare by number, ignoring the domain and any :device suffix, so
+  // the owner's phone number, device-suffixed JIDs and his LID
+  // (240561856467188@lid, how his messages arrive in groups) all match.
+  const num = String(jid).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+  return num === OWNER_NUMBER || num === OWNER_LID;
 }
 
 // ---------------- One session ----------------
@@ -221,8 +226,11 @@ async function startSession(number, authDir, hooks = {}) {
       const isOwner = isOwnerJid(sender) || !!msg.key.fromMe;
 
       // View Once messages: detect and ask the sender to resend normally.
-      // The bot never opens or saves view-once media.
-      try { await handleViewOnce(sock, msg); } catch (e) { /* ignore */ }
+      // The bot never opens or saves view-once media. A paused chat gets
+      // no reply at all — paused means the bot goes quiet.
+      if (!isChatPaused(remoteJid)) {
+        try { await handleViewOnce(sock, msg); } catch (e) { /* ignore */ }
+      }
 
       // Mark message as read.
       if (config.READ_MESSAGE === 'true' || config.READ_MESSAGE === true) {
@@ -241,14 +249,32 @@ async function startSession(number, authDir, hooks = {}) {
 
       // Auto-download: paste a media link and the bot downloads it.
       // Only for plain messages (never commands, never the bot's own
-      // messages). Runs after the anti-link check, so a supported media
+      // messages, never in a paused chat). Runs after the anti-link check, so a supported media
       // link in a group with anti-link ON is downloaded, not deleted.
       // If the link was handled, stop processing the message.
-      if (!body.startsWith(PREFIX) && !msg.key.fromMe) {
+      if (!body.startsWith(PREFIX) && !msg.key.fromMe && !isChatPaused(remoteJid)) {
         try {
           const url = downloadPlugins.extractFirstUrl(body);
           if (url && await downloadPlugins.handleAutoDownload(sock, msg, url, { isGroup, sender, isOwner, prefix: PREFIX })) return;
         } catch (e) { log('⚠️ Auto-download failed:', e.message); }
+      }
+
+      // Plain "pause" / "resume" with no dot, from the owner, works like
+      // the command — Junior tried saying "pause" in a chat and the bot
+      // ignored it, because only ".pause" was a command. Exact word only,
+      // so normal chat ("let's pause the game") is untouched, and only
+      // the owner can trigger it.
+      const plainWord = body.toLowerCase();
+      if ((plainWord === 'pause' || plainWord === 'resume') && isOwner) {
+        const wordPlugin = plugins.find((p) => [].concat(p.command).map((c) => c.toLowerCase()).includes(plainWord));
+        if (wordPlugin) {
+          try {
+            await wordPlugin.run(sock, msg, [], { prefix: PREFIX, botName: BOT_NAME, isGroup, sender, ownerJid, ownerName: OWNER_NAME, ownerNumber: OWNER_NUMBER, isOwner, mode: currentMode, setMode, isChatPaused, setChatPaused });
+          } catch (e) {
+            log(`❌ Plain-word ${plainWord} failed:`, e.message);
+          }
+          return;
+        }
       }
 
       // Commands: in private mode only the owner can use them.
@@ -395,4 +421,4 @@ async function startSession(number, authDir, hooks = {}) {
   };
 }
 
-module.exports = { startSession, plugins, config };
+module.exports = { startSession, plugins, config, isOwnerJid };

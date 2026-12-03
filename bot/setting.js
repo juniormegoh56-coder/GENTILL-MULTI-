@@ -7,6 +7,10 @@ module.exports = {
   MODE: process.env.MODE || 'private', // "private": only the owner can use the bot. "public": everyone can.
   OWNER_NUMBER: process.env.OWNER_NUMBER || '2348030559356',
   OWNER_NAME: process.env.OWNER_NAME || '☠️BEOWULF☠️',
+  // Junior's WhatsApp LID (his messages in groups arrive with this ID
+  // instead of his phone number, e.g. 240561856467188@lid). The bot
+  // recognises it as the owner too, so owner commands work in groups.
+  OWNER_LID: process.env.OWNER_LID || '240561856467188',
   ALWAYS_ONLINE: process.env.ALWAYS_ONLINE || 'true',
   READ_MESSAGE: process.env.READ_MESSAGE || 'true',
   AUTO_TYPING: process.env.AUTO_TYPING || 'true',
