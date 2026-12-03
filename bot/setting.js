@@ -17,7 +17,12 @@ module.exports = {
   INBOX_AI_ONLY: process.env.INBOX_AI_ONLY || '2348082538687',
   OWNER_LID: process.env.OWNER_LID || '240561856467188',
   ALWAYS_ONLINE: process.env.ALWAYS_ONLINE || 'true',
-  READ_MESSAGE: process.env.READ_MESSAGE || 'true',
+  // The bot must NOT open Junior's messages: READ_MESSAGE stays off so
+  // a message stays unread until he opens it himself — that way he
+  // keeps getting the notification for it, and the sender does not see
+  // blue ticks from the bot. (It was 'true' before and the bot was
+  // marking every message as read.)
+  READ_MESSAGE: process.env.READ_MESSAGE || 'false',
   AUTO_TYPING: process.env.AUTO_TYPING || 'true',
   SEND_WELCOME: process.env.SEND_WELCOME || 'true',
   GOODBYE: process.env.GOODBYE || 'true',

@@ -59,6 +59,16 @@ function isInboxAiOn(num) {
   return INBOX_AI_ONLY.has(String(num || '').replace(/[^0-9]/g, ''));
 }
 
+// The owner's own number never AI-chats in groups: 803 is Junior's
+// personal number, so in his own groups it would answer as if it were
+// him — and "Beowulf" is his name, so people saying it to him would get
+// a bot reply from his own number. Only the AI number (808) and other
+// connected numbers chat in groups.
+function isGroupAiNumber(num) {
+  const digits = String(num || '').replace(/[^0-9]/g, '');
+  return digits !== '' && digits !== OWNER_NUMBER;
+}
+
 // ---------------- Plugin loader (once, shared by all sessions) ----------------
 const plugins = [];
 const PLUGIN_DIR = path.join(__dirname, 'plugins');
@@ -249,7 +259,11 @@ async function startSession(number, authDir, hooks = {}) {
         try { await handleViewOnce(sock, msg); } catch (e) { /* ignore */ }
       }
 
-      // Mark message as read.
+      // Mark message as read — OFF by default (READ_MESSAGE is 'false').
+      // Junior's rule: the bot must not open his messages, so a message
+      // stays unread until he opens it himself and he keeps getting
+      // its notification. This block only runs if READ_MESSAGE is
+      // turned on in the environment.
       if (config.READ_MESSAGE === 'true' || config.READ_MESSAGE === true) {
         try { await sock.readMessages([msg.key]); } catch (e) { /* ignore */ }
       }
@@ -386,9 +400,10 @@ async function startSession(number, authDir, hooks = {}) {
       // Per-group toggle: .groupai on|off (group admins / owner).
       // A paused chat gets no AI replies at all.
       // The AI sees who is talking (pushName) so it can answer by name.
+      // The owner's own number never chats in groups (see isGroupAiNumber).
       if (isGroup && (config.AUTO_REPLY === 'true' || config.AUTO_REPLY === true)) {
         if (isChatPaused(remoteJid)) return;
-        if (groupToggles.isGroupAiOn(remoteJid) && shouldReplyInGroup(msg, number, body)) {
+        if (isGroupAiNumber(number) && groupToggles.isGroupAiOn(remoteJid) && shouldReplyInGroup(msg, number, body)) {
           const who = msg.pushName || String(sender).split('@')[0].replace(/[^0-9]/g, '') || 'someone';
           const reply = await aiChatReply(`${who}: ${body}`, remoteJid);
           if (reply) {
@@ -455,4 +470,4 @@ async function startSession(number, authDir, hooks = {}) {
   };
 }
 
-module.exports = { startSession, plugins, config, isOwnerJid, isInboxAiOn };
+module.exports = { startSession, plugins, config, isOwnerJid, isInboxAiOn, isGroupAiNumber };
