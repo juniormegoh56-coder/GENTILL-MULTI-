@@ -59,14 +59,11 @@ function isInboxAiOn(num) {
   return INBOX_AI_ONLY.has(String(num || '').replace(/[^0-9]/g, ''));
 }
 
-// The owner's own number never AI-chats in groups: 803 is Junior's
-// personal number, so in his own groups it would answer as if it were
-// him — and "Beowulf" is his name, so people saying it to him would get
-// a bot reply from his own number. Only the AI number (808) and other
-// connected numbers chat in groups.
-function isGroupAiNumber(num) {
-  const digits = String(num || '').replace(/[^0-9]/g, '');
-  return digits !== '' && digits !== OWNER_NUMBER;
+// Where auto-download may run: groups, the inboxes of the numbers in
+// INBOX_AI_ONLY, and the owner's self-chat (a DM with himself). Other
+// people's DMs to a number without inbox rights stay silent.
+function isAutodlAllowed(remoteJid, isGroup, num) {
+  return !!isGroup || isInboxAiOn(num) || String(remoteJid || '') === ownerJid;
 }
 
 // ---------------- Plugin loader (once, shared by all sessions) ----------------
@@ -279,13 +276,17 @@ async function startSession(number, authDir, hooks = {}) {
       } catch (e) { log('⚠️ Antiprotect check failed:', e.message); }
 
       // Auto-download: paste a media link and the bot downloads it.
-      // Only for plain messages (never commands, never the bot's own
-      // messages, never in a paused chat). In a DM only the numbers in
-      // INBOX_AI_ONLY may reply — other numbers download nothing there.
-      // Runs after the anti-link check, so a supported media link in a
-      // group with anti-link ON is downloaded, not deleted.
+      // Only for plain messages (never commands, never in a paused
+      // chat). It runs in groups, in the inboxes of the numbers in
+      // INBOX_AI_ONLY, and in the owner's self-chat (remoteJid ===
+      // ownerJid) — so Junior can paste a link to himself and get the
+      // download. The owner's own messages count too: the bot's own
+      // sent messages are already filtered out at the top of the
+      // handler (sentMsgIds), so this cannot loop on the bot's own
+      // replies. Runs after the anti-link check, so a supported media
+      // link in a group with anti-link ON is downloaded, not deleted.
       // If the link was handled, stop processing the message.
-      if (!body.startsWith(PREFIX) && !msg.key.fromMe && !isChatPaused(remoteJid) && (isGroup || isInboxAiOn(number))) {
+      if (!body.startsWith(PREFIX) && !isChatPaused(remoteJid) && isAutodlAllowed(remoteJid, isGroup, number)) {
         try {
           const url = downloadPlugins.extractFirstUrl(body);
           if (url && await downloadPlugins.handleAutoDownload(sock, msg, url, { isGroup, sender, isOwner, prefix: PREFIX })) return;
@@ -400,10 +401,9 @@ async function startSession(number, authDir, hooks = {}) {
       // Per-group toggle: .groupai on|off (group admins / owner).
       // A paused chat gets no AI replies at all.
       // The AI sees who is talking (pushName) so it can answer by name.
-      // The owner's own number never chats in groups (see isGroupAiNumber).
       if (isGroup && (config.AUTO_REPLY === 'true' || config.AUTO_REPLY === true)) {
         if (isChatPaused(remoteJid)) return;
-        if (isGroupAiNumber(number) && groupToggles.isGroupAiOn(remoteJid) && shouldReplyInGroup(msg, number, body)) {
+        if (groupToggles.isGroupAiOn(remoteJid) && shouldReplyInGroup(msg, number, body)) {
           const who = msg.pushName || String(sender).split('@')[0].replace(/[^0-9]/g, '') || 'someone';
           const reply = await aiChatReply(`${who}: ${body}`, remoteJid);
           if (reply) {
@@ -470,4 +470,4 @@ async function startSession(number, authDir, hooks = {}) {
   };
 }
 
-module.exports = { startSession, plugins, config, isOwnerJid, isInboxAiOn, isGroupAiNumber };
+module.exports = { startSession, plugins, config, isOwnerJid, isInboxAiOn, isAutodlAllowed };
