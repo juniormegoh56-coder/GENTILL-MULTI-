@@ -1,9 +1,16 @@
 // Media commands: .sticker, .toimg, .mediainfo
+// .sticker on a photo makes a normal sticker; .sticker (or
+// .soundsticker) on a video makes a talking/sound sticker —
+// animated WebP + the video's original audio (see lib/soundSticker).
 // Sticker conversion uses sharp when installed (JPEG/PNG -> webp 512px).
 // If sharp is missing, webp images still work and other photos are
 // attempted directly — any failure is answered with a friendly error,
 // never a crash.
 const { downloadMediaMessage } = require('@whiskeysockets/baileys');
+const soundSticker = require('../lib/soundSticker');
+
+const MAX_VIDEO_SECONDS = 30;
+const MAX_VIDEO_BYTES = 16 * 1024 * 1024;
 
 function getSharp() {
   try { return require('sharp'); } catch (_) { return null; }
@@ -86,20 +93,53 @@ async function downloadQuoted(sock, msg, quoted) {
 
 module.exports = [
   {
-    command: ['sticker'],
-    description: 'Reply to a photo to turn it into a sticker',
+    command: ['sticker', 'soundsticker'],
+    description: 'Reply to a photo for a sticker, or a video for a talking sticker',
     category: 'Media',
-    async run(sock, msg, args, ctx) {
+    // deps is only for local tests; production uses the real ones.
+    async run(sock, msg, args, ctx, deps = {}) {
+      const download = deps.download || downloadQuoted;
+      const convert = deps.convert || soundSticker.convertVideoToSoundSticker;
+      const sendSound = deps.sendSound || soundSticker.sendSoundSticker;
       const jid = msg.key.remoteJid;
       const quoted = getQuoted(msg) || getOwnMedia(msg);
-      if (!quoted || quoted.type !== 'imageMessage') {
+      if (!quoted || (quoted.type !== 'imageMessage' && quoted.type !== 'videoMessage')) {
         await sock.sendMessage(jid, {
-          text: `🖼️ *Make a sticker*\n\nReply to a photo with *${ctx.prefix}sticker* and I will turn it into a sticker.`
+          text: `🖼️ *Make a sticker*\n\nReply to a photo with *${ctx.prefix}sticker* and I will turn it into a sticker.\nReply to a video with *${ctx.prefix}sticker* and I will make a talking sticker with the video's sound 🔊`
         }, { quoted: msg });
         return;
       }
+      if (quoted.type === 'videoMessage') {
+        const video = quoted.content.videoMessage || {};
+        if (video.seconds && video.seconds > MAX_VIDEO_SECONDS) {
+          await sock.sendMessage(jid, {
+            text: `❌ That video is too long for a talking sticker. Send one of ${MAX_VIDEO_SECONDS} seconds or less.`
+          }, { quoted: msg });
+          return;
+        }
+        try {
+          const buf = await download(sock, msg, quoted);
+          if (buf.length > MAX_VIDEO_BYTES) {
+            await sock.sendMessage(jid, {
+              text: '❌ That video is too big for a talking sticker. Try a shorter/smaller video.'
+            }, { quoted: msg });
+            return;
+          }
+          const { webp, audio, seconds } = await convert(buf, { seconds: video.seconds });
+          await sendSound(sock, jid, { webp, audio, seconds, quoted: msg });
+        } catch (e) {
+          console.log('⚠️ .sticker (video) failed:', e.message);
+          const text = e.code === 'NO_AUDIO'
+            ? '❌ That video has no sound, so I cannot make a talking sticker from it. Try a video with sound 🔊'
+            : e.code === 'TOO_BIG'
+              ? '❌ That video is too big/heavy for a talking sticker. Try a shorter video.'
+              : '❌ Sorry, I could not make a talking sticker from that video. Try a different video.';
+          await sock.sendMessage(jid, { text }, { quoted: msg });
+        }
+        return;
+      }
       try {
-        const buf = await downloadQuoted(sock, msg, quoted);
+        const buf = await download(sock, msg, quoted);
         const sharp = getSharp();
         if (sharp) {
           const webp = await sharp(buf).resize(512, 512, { fit: 'inside', withoutEnlargement: true }).webp().toBuffer();

@@ -3,6 +3,7 @@
     "@whiskeysockets/baileys": "7.0.0",
     "axios": "latest",
     "express": "latest",
+    "ffmpeg-static": "5.3.0",
     "fs-extra": "latest",
     "https-proxy-agent": "^9.1.0",
     "moment": "latest",
