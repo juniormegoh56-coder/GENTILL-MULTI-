@@ -13,9 +13,12 @@
 // untouched (Baileys just passes them through as unknown fields).
 //
 // Conversion uses ffmpeg: video -> animated WebP 512x512 + Ogg/Opus
-// mono audio (the video's original sound). On Render there is no
-// system ffmpeg guarantee, so ffmpeg-static is a dependency; a
-// system ffmpeg (or $FFMPEG_PATH) is preferred when present.
+// mono audio (the video's original sound). For videos longer than
+// the sticker limit, the audio is analysed for loudness/activity
+// and the most active window (the "best part") is cut instead of
+// always taking the first seconds. On Render there is no system
+// ffmpeg guarantee, so ffmpeg-static is a dependency; a system
+// ffmpeg (or $FFMPEG_PATH) is preferred when present.
 const { execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -36,24 +39,64 @@ function resolveFfmpeg() {
 
 function runFfmpeg(args, timeoutMs = 60000) {
   return new Promise((resolve, reject) => {
-    execFile(resolveFfmpeg(), args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(resolveFfmpeg(), args, { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, encoding: 'buffer' }, (err, stdout, stderr) => {
       if (err) {
         err.stderr = String(stderr || '').slice(-2000);
         reject(err);
-      } else resolve({ stdout, stderr });
+      } else resolve({ stdout, stderr: String(stderr || '') });
     });
   });
 }
 
-// Convert a video buffer into { webp, audio, seconds } for a sound
-// sticker. Throws with err.code 'NO_AUDIO' when the video has no
-// audio track, 'TOO_BIG' when the animated WebP cannot be squeezed
-// under WhatsApp's size ceiling.
+const PCM_RATE = 8000; // analysis only; plenty for loudness
+
+// Pick the most active/loudest window of `windowSeconds` in mono
+// s16le PCM. Returns start offset in seconds. Pure function so it
+// can be unit-tested without ffmpeg.
+function pickBestWindow(pcm, windowSeconds, sampleRate = PCM_RATE) {
+  const totalSamples = Math.floor(pcm.length / 2);
+  const duration = totalSamples / sampleRate;
+  if (!totalSamples || duration <= windowSeconds) return 0;
+  const hop = Math.floor(sampleRate / 2); // 0.5s steps
+  const win = Math.floor(windowSeconds * sampleRate);
+  // Prefix sums of squared samples for O(1) window energy.
+  const prefix = new Float64Array(totalSamples + 1);
+  for (let i = 0; i < totalSamples; i++) {
+    const s = pcm.readInt16LE(i * 2) / 32768;
+    prefix[i + 1] = prefix[i] + s * s;
+  }
+  let bestStart = 0;
+  let bestEnergy = -1;
+  for (let start = 0; start + win <= totalSamples; start += hop) {
+    const energy = prefix[start + win] - prefix[start];
+    if (energy > bestEnergy) { bestEnergy = energy; bestStart = start; }
+  }
+  // Also consider the final possible window (end-aligned).
+  const lastStart = totalSamples - win;
+  const lastEnergy = prefix[totalSamples] - prefix[lastStart];
+  if (lastEnergy > bestEnergy) bestStart = lastStart;
+  return Math.round((bestStart / sampleRate) * 10) / 10;
+}
+
+// Duration in seconds from ffmpeg's probe output, or null.
+async function probeDuration(inPath) {
+  try {
+    await runFfmpeg(['-i', inPath], 30000);
+    return null;
+  } catch (e) {
+    const m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(e.stderr || '');
+    if (!m) return null;
+    return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  }
+}
+
+// Convert a video buffer into { webp, audio, seconds, start } for a
+// sound sticker. Videos longer than MAX_STICKER_SECONDS are cut to
+// their most active/loudest window ("best part"); shorter videos
+// are used whole. Throws with err.code 'NO_AUDIO' when the video
+// has no audio track, 'TOO_BIG' when the animated WebP cannot be
+// squeezed under WhatsApp's size ceiling.
 async function convertVideoToSoundSticker(videoBuf, opts = {}) {
-  const seconds = Math.min(
-    Math.max(1, Math.round(opts.seconds || MAX_STICKER_SECONDS)),
-    MAX_STICKER_SECONDS
-  );
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gentill-soundsticker-'));
   const inPath = path.join(dir, 'in.mp4');
   const webpPath = path.join(dir, 'sticker.webp');
@@ -61,13 +104,15 @@ async function convertVideoToSoundSticker(videoBuf, opts = {}) {
   try {
     fs.writeFileSync(inPath, videoBuf);
 
-    // Audio first: fail fast (and clearly) when there is no sound.
+    // Decode audio to raw PCM for best-part analysis. This also
+    // fails fast (and clearly) when there is no sound.
+    let pcm;
     try {
-      await runFfmpeg([
-        '-y', '-i', inPath, '-t', String(seconds),
-        '-vn', '-c:a', 'libopus', '-b:a', '32k', '-ac', '1', '-ar', '48000',
-        audioPath,
+      const out = await runFfmpeg([
+        '-y', '-i', inPath,
+        '-vn', '-ac', '1', '-ar', String(PCM_RATE), '-f', 's16le', '-',
       ]);
+      pcm = out.stdout;
     } catch (e) {
       if (/does not contain any stream|matches no streams|Output file.*does not contain/i.test(e.stderr || '')) {
         const err = new Error('Video has no audio track');
@@ -76,6 +121,28 @@ async function convertVideoToSoundSticker(videoBuf, opts = {}) {
       }
       throw e;
     }
+    if (!pcm || pcm.length < 2) {
+      const err = new Error('Video has no audio track');
+      err.code = 'NO_AUDIO';
+      throw err;
+    }
+
+    const probed = await probeDuration(inPath);
+    const audioSeconds = pcm.length / 2 / PCM_RATE;
+    const duration = probed || opts.seconds || audioSeconds;
+    const seconds = Math.max(1, Math.min(MAX_STICKER_SECONDS, Math.round(Math.min(duration, audioSeconds)) || 1));
+    let start = 0;
+    if (duration > seconds) {
+      try { start = pickBestWindow(pcm, seconds); } catch (_) { start = 0; }
+      // Never run past the end of the audio.
+      start = Math.max(0, Math.min(start, Math.max(0, audioSeconds - seconds)));
+    }
+
+    await runFfmpeg([
+      '-y', '-ss', String(start), '-i', inPath, '-t', String(seconds),
+      '-vn', '-c:a', 'libopus', '-b:a', '32k', '-ac', '1', '-ar', '48000',
+      audioPath,
+    ]);
     const audio = fs.readFileSync(audioPath);
     if (!audio.length || audio.length > MAX_AUDIO_BYTES) {
       const err = new Error('Audio too large for a sound sticker');
@@ -88,7 +155,7 @@ async function convertVideoToSoundSticker(videoBuf, opts = {}) {
     let webp = null;
     for (const [fps, quality] of [[12, 60], [10, 45], [8, 30]]) {
       await runFfmpeg([
-        '-y', '-i', inPath, '-t', String(seconds),
+        '-y', '-ss', String(start), '-i', inPath, '-t', String(seconds),
         '-vf', `fps=${fps},scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000`,
         '-c:v', 'libwebp_anim', '-loop', '0', '-q:v', String(quality),
         '-an', webpPath,
@@ -102,7 +169,7 @@ async function convertVideoToSoundSticker(videoBuf, opts = {}) {
       err.code = 'TOO_BIG';
       throw err;
     }
-    return { webp, audio, seconds };
+    return { webp, audio, seconds, start };
   } finally {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   }
@@ -201,6 +268,7 @@ module.exports = {
   convertVideoToSoundSticker,
   sendSoundSticker,
   installSoundStickerCodec,
+  pickBestWindow,
   MAX_STICKER_SECONDS,
   _pending: pending,
 };

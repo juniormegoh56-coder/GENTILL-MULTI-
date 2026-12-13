@@ -2,6 +2,8 @@
 // .sticker on a photo makes a normal sticker; .sticker (or
 // .soundsticker) on a video makes a talking/sound sticker —
 // animated WebP + the video's original audio (see lib/soundSticker).
+// For longer videos the bot cuts the best (most active/loudest)
+// part by itself and tells the person it is making the sticker.
 // Sticker conversion uses sharp when installed (JPEG/PNG -> webp 512px).
 // If sharp is missing, webp images still work and other photos are
 // attempted directly — any failure is answered with a friendly error,
@@ -9,8 +11,10 @@
 const { downloadMediaMessage } = require('@whiskeysockets/baileys');
 const soundSticker = require('../lib/soundSticker');
 
-const MAX_VIDEO_SECONDS = 30;
-const MAX_VIDEO_BYTES = 16 * 1024 * 1024;
+// The bot cuts the best part itself, so longer videos are welcome;
+// these guards just keep downloads/conversion sane on Render.
+const MAX_VIDEO_SECONDS = 120;
+const MAX_VIDEO_BYTES = 32 * 1024 * 1024;
 
 function getSharp() {
   try { return require('sharp'); } catch (_) { return null; }
@@ -105,7 +109,7 @@ module.exports = [
       const quoted = getQuoted(msg) || getOwnMedia(msg);
       if (!quoted || (quoted.type !== 'imageMessage' && quoted.type !== 'videoMessage')) {
         await sock.sendMessage(jid, {
-          text: `🖼️ *Make a sticker*\n\nReply to a photo with *${ctx.prefix}sticker* and I will turn it into a sticker.\nReply to a video with *${ctx.prefix}sticker* and I will make a talking sticker with the video's sound 🔊`
+          text: `🖼️ *Make a sticker*\n\nReply to a photo with *${ctx.prefix}sticker* and I will turn it into a sticker.\nReply to a video with *${ctx.prefix}sticker* and I will make a talking sticker with the video's sound — I cut the best part myself 🔊`
         }, { quoted: msg });
         return;
       }
@@ -113,11 +117,15 @@ module.exports = [
         const video = quoted.content.videoMessage || {};
         if (video.seconds && video.seconds > MAX_VIDEO_SECONDS) {
           await sock.sendMessage(jid, {
-            text: `❌ That video is too long for a talking sticker. Send one of ${MAX_VIDEO_SECONDS} seconds or less.`
+            text: `❌ That video is too long for a talking sticker. Send one of ${MAX_VIDEO_SECONDS} seconds or less — I will cut the best part myself 🔊`
           }, { quoted: msg });
           return;
         }
         try {
+          // Let the person know straight away; conversion takes a bit.
+          await sock.sendMessage(jid, {
+            text: '⏳ Making your talking sticker — cutting the best part...'
+          }, { quoted: msg });
           const buf = await download(sock, msg, quoted);
           if (buf.length > MAX_VIDEO_BYTES) {
             await sock.sendMessage(jid, {

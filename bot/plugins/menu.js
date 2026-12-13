@@ -46,7 +46,7 @@ module.exports = {
 
 🖼️ *MEDIA* 🖼️
 ━━━━━━━━━━━━━━━━━━
-▸ ${prefix}sticker — Reply to a photo to make a sticker, or a video to make a talking sticker 🔊
+▸ ${prefix}sticker — Reply to a photo to make a sticker, or a video to make a talking sticker (I cut the best part myself) 🔊
 ▸ ${prefix}soundsticker — Same as .sticker on a video (talking sticker)
 ▸ ${prefix}toimg — Reply to a sticker to get the photo back
 ▸ ${prefix}mediainfo — Reply to media to see its details
