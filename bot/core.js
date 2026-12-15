@@ -251,13 +251,15 @@ async function startSession(number, authDir, hooks = {}) {
         state = 'connected';
         log('✅ Bot connected to WhatsApp!');
         await stayOnline();
-        // Tell the owner this number is live (same message as the live bot).
+        // Tell the connected number itself it is live — never the owner
+        // number (Junior, 2026-12-15: CONNECTED messages were spamming 803;
+        // it should show in the number that connected).
         try {
-          await sock.sendMessage(ownerJid, {
+          await sock.sendMessage(number + '@s.whatsapp.net', {
             text: `✅ *${BOT_NAME} CONNECTED SUCCESSFULLY*\n\n🤖 Bot is online and ready on ${number}.\n📩 Send ${PREFIX}menu to see commands.\n\n📢 Follow our channel: https://whatsapp.com/channel/0029Vb7m8hF3GJOrQUFhjj2M`,
           });
         } catch (e) {
-          log('⚠️ Could not send owner connection message:', e.message);
+          log('⚠️ Could not send connection message:', e.message);
         }
       }
       if (connection === 'close') {
